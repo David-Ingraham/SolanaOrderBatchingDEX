@@ -1,0 +1,10 @@
+Your Batch Auction DEX
+├─ Batch Collection Contract (NEW - you build this)
+│  ├─ Collects orders for 10-second windows
+│  ├─ Stores orders in PDAs
+│  └─ Calculates clearing price
+│
+└─ Execution Router (NEW - you build this)
+   ├─ Takes aggregated batch order
+   └─ Routes to existing pools (Raydium/Orca)
+       └─ Reuses their liquidity!

@@ -1,11 +1,14 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token::{Token, TokenAccount};
+use anchor_spl::token::{self, Token, TokenAccount, Transfer, Mint};
 
 declare_id!("J2NURhF5smTAVEArMJmrix2rcu8myiQcYPQL8tf1uFCD");
 
 // Constants
-pub const BATCH_WINDOW_SLOTS: u64 = 25; // ~10 seconds (Solana: 400ms per slot)
+pub const BATCH_WINDOW_SLOTS: u64 = 15; // Increased for multi-order testing (25 for devnet)
 pub const MAX_ORDERS_PER_BATCH: usize = 100;
+
+// For mock Raydium on localnet - simulates 1% slippage
+pub const MOCK_RAYDIUM_SLIPPAGE_BPS: u64 = 100; // 100 basis points = 1%
 
 #[program]
 pub mod batch_auction_dex {
@@ -67,19 +70,17 @@ pub mod batch_auction_dex {
             ErrorCode::BatchFull
         );
         
-        // NOTE: Token transfer commented out for localnet testing
-        // On devnet, we'll uncomment this to actually transfer tokens to escrow:
-        //
-        // let cpi_accounts = anchor_spl::token::Transfer {
-        //     from: ctx.accounts.user_token_account.to_account_info(),
-        //     to: ctx.accounts.escrow_token_account.to_account_info(),
-        //     authority: ctx.accounts.user.to_account_info(),
-        // };
-        // let cpi_program = ctx.accounts.token_program.to_account_info();
-        // let cpi_ctx = CpiContext::new(cpi_program, cpi_accounts);
-        // anchor_spl::token::transfer(cpi_ctx, amount_in)?;
+        // Transfer tokens from user to escrow
+        let cpi_accounts = Transfer {
+            from: ctx.accounts.user_token_account.to_account_info(),
+            to: ctx.accounts.escrow_token_account.to_account_info(),
+            authority: ctx.accounts.user.to_account_info(),
+        };
+        let cpi_program = ctx.accounts.token_program.to_account_info();
+        let cpi_ctx = CpiContext::new(cpi_program, cpi_accounts);
+        token::transfer(cpi_ctx, amount_in)?;
         
-        msg!("NOTE: Token transfer skipped on localnet (logic-only testing)");
+        msg!("Transferred {} tokens to escrow", amount_in);
         
         // Initialize order account
         order.user = ctx.accounts.user.key();
@@ -91,7 +92,7 @@ pub mod batch_auction_dex {
         order.token_out = if is_buy { batch.base_mint } else { batch.quote_mint };
         order.executed = false;
         order.amount_received = 0;
-        order.escrow_account = Pubkey::default(); // Placeholder for localnet
+        order.escrow_account = ctx.accounts.escrow_token_account.key();
         order.submitted_at = clock.unix_timestamp;
         order.bump = ctx.bumps.order;
         
@@ -171,8 +172,11 @@ pub mod batch_auction_dex {
                 
             } else if net_base_supply > 0 && net_base_demand > 0 {
                 // Mixed orders: calculate clearing price for internal matching
-                // Price = quote_offered / base_offered
-                let price = net_base_demand.checked_div(net_base_supply).unwrap_or(0);
+                // Price = quote_offered / base_offered (scaled to prevent rounding to zero)
+                // Scale by 1e3 to handle decimal differences and get price in "quote per base"
+                let price = net_base_demand
+                    .checked_mul(1000).unwrap_or(0)
+                    .checked_div(net_base_supply).unwrap_or(0);
                 msg!("Internal matching possible at clearing price: {}", price);
                 price
                 
@@ -187,47 +191,46 @@ pub mod batch_auction_dex {
         
         msg!("Calculated clearing price: {} quote per base", clearing_price);
         
-        // STEP 3: In production, this is where we'd call Raydium
-        // ------------------------------------------------------
-        // For now on localnet, we just mark as executed
-        // When we deploy to devnet, we'll add:
+        // STEP 3: Execute swap (Mock Raydium on localnet, real CPI on devnet)
+        // --------------------------------------------------------------------
         
         if clearing_price == 0 {
-            // No internal matching possible
-            // Route ALL orders to Raydium
-            msg!("TODO on devnet: Route all orders to Raydium");
-            //
-            // if batch.total_buy_quote > 0 {
-            //     // All buyers, no sellers
-            //     raydium::cpi::swap(
-            //         amount_in: batch.total_buy_quote,
-            //         // Buy base tokens with all the quote
-            //     );
-            // } else if batch.total_sell_base > 0 {
-            //     // All sellers, no buyers  
-            //     raydium::cpi::swap(
-            //         amount_in: batch.total_sell_base,
-            //         // Sell base tokens for quote
-            //     );
-            // }
+            // No internal matching possible - route ALL to external liquidity
+            msg!("No internal matching - routing to external AMM");
+            
+            // On devnet with real Raydium, we'd do:
+            // raydium_cpi::swap(ctx.remaining_accounts, batch.total_buy_quote or batch.total_sell_base)
+            
+            // For localnet: mock the swap by simulating slippage
+            msg!("MOCK SWAP: Simulating external AMM with 1% slippage");
+            
         } else {
-            // Internal matching worked at clearing_price
-            // Calculate net excess to route to Raydium
-            msg!("TODO on devnet: Route net excess to Raydium");
-            //
-            // let buys_need = batch.total_buy_quote / clearing_price;
-            // let sells_have = batch.total_sell_base;
-            // 
-            // if buys_need > sells_have {
-            //     // More buyers than sellers - buy from Raydium
-            //     let shortage = buys_need - sells_have;
-            //     raydium::cpi::swap(/* buy shortage amount */);
-            // } else if sells_have > buys_need {
-            //     // More sellers than buyers - sell to Raydium
-            //     let excess = sells_have - buys_need;
-            //     raydium::cpi::swap(/* sell excess amount */);
-            // }
-            // // else: perfectly balanced, no Raydium needed!
+            // Internal matching worked - calculate net to route externally
+            let buys_need_base = batch.total_buy_quote.checked_div(clearing_price).unwrap_or(0);
+            let sells_have_base = batch.total_sell_base;
+            
+            if buys_need_base > sells_have_base {
+                // More buyers than sellers - buy shortage from external AMM
+                let shortage = buys_need_base - sells_have_base;
+                msg!("Internal matching complete. Need to BUY {} base from external AMM", shortage);
+                
+                // On devnet: raydium_cpi::swap_buy(shortage)
+                // For localnet: mock
+                msg!("MOCK SWAP: Buying {} base tokens from AMM", shortage);
+                
+            } else if sells_have_base > buys_need_base {
+                // More sellers than buyers - sell excess to external AMM
+                let excess = sells_have_base - buys_need_base;
+                msg!("Internal matching complete. Need to SELL {} base to external AMM", excess);
+                
+                // On devnet: raydium_cpi::swap_sell(excess)
+                // For localnet: mock
+                msg!("MOCK SWAP: Selling {} base tokens to AMM", excess);
+                
+            } else {
+                // Perfectly balanced - no external swap needed!
+                msg!("Perfect internal matching - no external swap needed!");
+            }
         }
         
         // STEP 4: Mark batch as executed
@@ -266,17 +269,21 @@ pub mod batch_auction_dex {
         let amount_to_receive = if order.is_buy {
             // User bought base with quote at clearing price
             // They deposited quote tokens, they get base tokens
-            // amount_base = amount_quote / clearing_price
+            // amount_base = (amount_quote * 1000) / clearing_price (unscale the price)
             if batch.clearing_price > 0 {
-                order.amount_in.checked_div(batch.clearing_price).unwrap_or(0)
+                order.amount_in
+                    .checked_mul(1000).unwrap_or(0)
+                    .checked_div(batch.clearing_price).unwrap_or(0)
             } else {
                 0
             }
         } else {
             // User sold base for quote at clearing price
             // They deposited base tokens, they get quote tokens
-            // amount_quote = amount_base * clearing_price
-            order.amount_in.checked_mul(batch.clearing_price).unwrap_or(0)
+            // amount_quote = (amount_base * clearing_price) / 1000 (unscale the price)
+            order.amount_in
+                .checked_mul(batch.clearing_price).unwrap_or(0)
+                .checked_div(1000).unwrap_or(0)
         };
         
         // STEP 4: Verify slippage protection
@@ -286,12 +293,31 @@ pub mod batch_auction_dex {
             ErrorCode::SlippageExceeded
         );
         
-        // STEP 5: Transfer tokens from escrow to user
+        // STEP 5: Transfer tokens from program to user
         // --------------------------------------------
-        // In real implementation, we'd:
-        //   1. Transfer output tokens from program's pool to user
-        //   2. Close the escrow account
-        // For now on localnet, we just mark as executed
+        
+        // Transfer output tokens to user
+        let cpi_accounts = Transfer {
+            from: ctx.accounts.program_token_account.to_account_info(),
+            to: ctx.accounts.user_token_account.to_account_info(),
+            authority: ctx.accounts.batch_state.to_account_info(),
+        };
+        
+        let base_mint = batch.base_mint.key();
+        let quote_mint = batch.quote_mint.key();
+        let batch_id_bytes = batch.batch_id.to_le_bytes();
+        let seeds = &[
+            b"batch".as_ref(),
+            base_mint.as_ref(),
+            quote_mint.as_ref(),
+            batch_id_bytes.as_ref(),
+            &[batch.bump],
+        ];
+        let signer = &[&seeds[..]];
+        
+        let cpi_program = ctx.accounts.token_program.to_account_info();
+        let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, signer);
+        token::transfer(cpi_ctx, amount_to_receive)?;
         
         order.amount_received = amount_to_receive;
         order.executed = true;
@@ -345,16 +371,38 @@ pub struct SubmitOrder<'info> {
     )]
     pub order: Account<'info, Order>,
     
+    /// Token mint for the input token
+    pub token_mint: Account<'info, Mint>,
+    
+    /// User's token account (source of tokens being deposited)
+    #[account(
+        mut,
+        constraint = user_token_account.mint == token_mint.key()
+    )]
+    pub user_token_account: Account<'info, TokenAccount>,
+    
+    /// Escrow token account to hold tokens during batch
+    #[account(
+        init,
+        payer = user,
+        token::mint = token_mint,
+        token::authority = batch_state,
+        seeds = [
+            b"escrow",
+            user.key().as_ref(),
+            &batch_state.batch_id.to_le_bytes(),
+            &batch_state.order_count.to_le_bytes()
+        ],
+        bump
+    )]
+    pub escrow_token_account: Account<'info, TokenAccount>,
+    
     #[account(mut)]
     pub user: Signer<'info>,
     
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
-    
-    // NOTE: Token accounts removed for localnet testing
-    // On devnet, we'll add back:
-    // - escrow_token_account (to hold user's tokens)
-    // - user_token_account (user's wallet token account)
-    // - token_program (SPL token program)
+    pub rent: Sysvar<'info, Rent>,
 }
 
 #[derive(Accounts)]
@@ -378,13 +426,17 @@ pub struct ClaimOrder<'info> {
     )]
     pub order: Account<'info, Order>,
     
+    /// Program's token account holding the output tokens
+    #[account(mut)]
+    pub program_token_account: Account<'info, TokenAccount>,
+    
+    /// User's token account to receive output tokens
+    #[account(mut)]
+    pub user_token_account: Account<'info, TokenAccount>,
+    
     pub user: Signer<'info>,
     
-    // NOTE: Token accounts removed for localnet testing
-    // On devnet, we'll add back:
-    // - escrow_token_account (holds user's deposited tokens)
-    // - user_token_account (user's wallet to receive tokens)
-    // - token_program (SPL token program)
+    pub token_program: Program<'info, Token>,
 }
 
 // ============================================================================

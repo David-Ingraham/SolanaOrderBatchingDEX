@@ -134,8 +134,10 @@ describe("batch-auction-dex", () => {
   it("Initializes a batch", async () => {
     console.log("\n=== Test 1: Initialize Batch ===");
     
+    const batchId = new anchor.BN(0); // First batch
+    
     await program.methods
-      .initializeBatch(baseMint, quoteMint)
+      .initializeBatch(baseMint, quoteMint, batchId)
       .accountsPartial({
         batchState: batchState,
         authority: provider.wallet.publicKey,

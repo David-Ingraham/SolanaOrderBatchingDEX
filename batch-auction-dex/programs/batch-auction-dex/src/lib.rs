@@ -5,7 +5,8 @@ declare_id!("J2NURhF5smTAVEArMJmrix2rcu8myiQcYPQL8tf1uFCD");
 
 // Constants
 pub const BATCH_WINDOW_SLOTS: u64 = 15; // Increased for multi-order testing (25 for devnet)
-pub const MAX_ORDERS_PER_BATCH: usize = 100;
+// NO MAX_ORDERS_PER_BATCH - we don't store orders in BatchState, so no limit needed!
+// Each order is its own PDA, settlement is O(1) aggregation, not O(n) iteration
 
 // For mock Raydium on localnet - simulates 1% slippage
 pub const MOCK_RAYDIUM_SLIPPAGE_BPS: u64 = 100; // 100 basis points = 1%
@@ -15,15 +16,17 @@ pub mod batch_auction_dex {
     use super::*;
 
     /// Initialize a new batch state for a token pair
+    /// batch_id allows sequential batches: #0, #1, #2, etc.
     pub fn initialize_batch(
         ctx: Context<InitializeBatch>,
         base_mint: Pubkey,
         quote_mint: Pubkey,
+        batch_id: u64,
     ) -> Result<()> {
         let batch = &mut ctx.accounts.batch_state;
         let clock = Clock::get()?;
         
-        batch.batch_id = 0;
+        batch.batch_id = batch_id;
         batch.start_slot = clock.slot;
         batch.end_slot = clock.slot + BATCH_WINDOW_SLOTS;
         batch.order_count = 0;
@@ -64,11 +67,7 @@ pub mod batch_auction_dex {
             return Err(ErrorCode::BatchClosed.into());
         }
         
-        // Check order limit
-        require!(
-            batch.order_count < MAX_ORDERS_PER_BATCH as u32,
-            ErrorCode::BatchFull
-        );
+        // No order limit check needed - each order is a separate PDA!
         
         // Transfer tokens from user to escrow
         let cpi_accounts = Transfer {
@@ -334,13 +333,13 @@ pub mod batch_auction_dex {
 // ============================================================================
 
 #[derive(Accounts)]
-#[instruction(base_mint: Pubkey, quote_mint: Pubkey)]
+#[instruction(base_mint: Pubkey, quote_mint: Pubkey, batch_id: u64)]
 pub struct InitializeBatch<'info> {
     #[account(
         init,
         payer = authority,
         space = 8 + BatchState::LEN,
-        seeds = [b"batch", base_mint.as_ref(), quote_mint.as_ref(), &0u64.to_le_bytes()],
+        seeds = [b"batch", base_mint.as_ref(), quote_mint.as_ref(), &batch_id.to_le_bytes()],
         bump
     )]
     pub batch_state: Account<'info, BatchState>,
@@ -594,8 +593,9 @@ pub enum ErrorCode {
     #[msg("Batch window has closed")]
     BatchClosed,
     
-    #[msg("Batch has reached maximum order capacity")]
-    BatchFull,
+    // REMOVED: No longer needed - no order cap!
+    // #[msg("Batch has reached maximum order capacity")]
+    // BatchFull,
     
     #[msg("Order has already been executed")]
     OrderAlreadyExecuted,

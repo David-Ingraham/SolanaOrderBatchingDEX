@@ -238,7 +238,7 @@ describe("Sequential Batch Testing - Multi-Batch Lifecycle", () => {
       programUsdc = progUsdc.address;
       
       await program.methods
-        .initializeBatch(solMint, usdcMint)
+        .initializeBatch(solMint, usdcMint, new anchor.BN(0))
         .accountsPartial({
           batchState: batch0Pda,
           authority: provider.wallet.publicKey,
@@ -372,7 +372,7 @@ describe("Sequential Batch Testing - Multi-Batch Lifecycle", () => {
       );
       
       await program.methods
-        .initializeBatch(solMint, usdcMint)
+        .initializeBatch(solMint, usdcMint, new anchor.BN(1))
         .accountsPartial({
           batchState: batch1Pda,
           authority: provider.wallet.publicKey,
@@ -481,7 +481,7 @@ describe("Sequential Batch Testing - Multi-Batch Lifecycle", () => {
       );
       
       await program.methods
-        .initializeBatch(solMint, usdcMint)
+        .initializeBatch(solMint, usdcMint, new anchor.BN(2))
         .accountsPartial({
           batchState: batch2Pda,
           authority: provider.wallet.publicKey,
@@ -581,4 +581,5 @@ describe("Sequential Batch Testing - Multi-Batch Lifecycle", () => {
     });
   });
 });
+
 

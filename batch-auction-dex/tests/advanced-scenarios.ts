@@ -195,7 +195,7 @@ describe("Advanced Batch Auction Scenarios", () => {
       programUsdcAccount = programUsdc.address;
       
       await program.methods
-        .initializeBatch(solMint, usdcMint)
+        .initializeBatch(solMint, usdcMint, new anchor.BN(0))
         .accountsPartial({
           batchState: batchState,
           authority: provider.wallet.publicKey,
@@ -379,7 +379,7 @@ describe("Advanced Batch Auction Scenarios", () => {
       );
       
       await program.methods
-        .initializeBatch(solMint, bonkMint)
+        .initializeBatch(solMint, bonkMint, new anchor.BN(0))
         .accountsPartial({
           batchState: allBuyBatch,
           authority: provider.wallet.publicKey,
@@ -487,17 +487,17 @@ describe("Advanced Batch Auction Scenarios", () => {
         program.programId
       );
       
-      await program.methods.initializeBatch(solMint, usdcMint)
+      await program.methods.initializeBatch(solMint, usdcMint, new anchor.BN(0))
         .accountsPartial({ batchState: market1, authority: provider.wallet.publicKey, systemProgram: SystemProgram.programId })
         .rpc();
       console.log("✓ Market 1: SOL/USDC initialized");
       
-      await program.methods.initializeBatch(bonkMint, usdcMint)
+      await program.methods.initializeBatch(bonkMint, usdcMint, new anchor.BN(0))
         .accountsPartial({ batchState: market2, authority: provider.wallet.publicKey, systemProgram: SystemProgram.programId })
         .rpc();
       console.log("✓ Market 2: BONK/USDC initialized");
       
-      await program.methods.initializeBatch(rayMint, solMint)
+      await program.methods.initializeBatch(rayMint, solMint, new anchor.BN(0))
         .accountsPartial({ batchState: market3, authority: provider.wallet.publicKey, systemProgram: SystemProgram.programId })
         .rpc();
       console.log("✓ Market 3: RAY/SOL initialized");

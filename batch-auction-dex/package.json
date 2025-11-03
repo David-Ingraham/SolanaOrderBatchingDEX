@@ -2,7 +2,11 @@
   "license": "ISC",
   "scripts": {
     "lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
-    "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check"
+    "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check",
+    "setup:devnet": "ts-node testing/setup-devnet.ts",
+    "test:all": "ts-node testing/run-all-tests.ts",
+    "test:single": "ts-node testing/run-test.ts",
+    "analyze:results": "ts-node testing/analyze-results.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.32.1",
